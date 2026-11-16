@@ -1,0 +1,32 @@
+# deploy/ucf.caddy - the front door for ucf.estenlab.com (Caddy).
+# Installed as /etc/caddy/sites/ucf.caddy by setup.sh.
+# The website comes from frontend/dist; /api, /admin and /static go to Django.
+# Uses the same Cloudflare Origin Certificate as estenlab.com (*.estenlab.com).
+
+ucf.estenlab.com {
+	tls /etc/caddy/origin.pem /etc/caddy/origin-key.pem
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	@backend path /api/* /admin /admin/* /static/*
+	handle @backend {
+		reverse_proxy 127.0.0.1:8100
+	}
+
+	handle {
+		root * /opt/ucf/frontend/dist
+		try_files {path} /index.html
+		file_server
+	}
+
+	log {
+		output file /var/log/caddy/ucf.log {
+			roll_size 10MiB
+			roll_keep 3
+		}
+	}
+}

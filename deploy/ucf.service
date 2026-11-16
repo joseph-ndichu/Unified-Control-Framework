@@ -1,0 +1,32 @@
+# deploy/ucf.service - keeps the UCF back end (Django) running.
+# Installed as /etc/systemd/system/ucf.service by setup.sh.
+# Runs as its own "ucf" user, on this server only (127.0.0.1:8100).
+
+[Unit]
+Description=UCF back end (Django)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ucf
+Group=ucf
+WorkingDirectory=/opt/ucf/backend
+ExecStart=/opt/ucf/backend/.venv/bin/gunicorn config.wsgi --bind 127.0.0.1:8100 --workers 2 --no-control-socket
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
