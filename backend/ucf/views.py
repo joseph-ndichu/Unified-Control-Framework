@@ -14,6 +14,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import EvidenceRequirement, Framework, FrameworkControl, Mapping, UnifiedControl
+from .security import VisitorThrottle, turnstile_ok
 from .services import STATES, coverage
 
 User = get_user_model()
@@ -56,8 +57,14 @@ class RegisterSerializer(serializers.Serializer):
 class RegisterView(APIView):
     """Create an account. New accounts are always viewers."""
     permission_classes = [AllowAny]
+    throttle_classes = [VisitorThrottle]
+    throttle_scope = "register"
 
     def post(self, request):
+        ip = VisitorThrottle().get_ident(request)
+        if not turnstile_ok(request.data.get("turnstile", ""), ip):
+            return Response({"detail": "Please complete the check that you are not a robot."},
+                            status=status.HTTP_400_BAD_REQUEST)
         data = RegisterSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         user = User.objects.create_user(**data.validated_data)
@@ -68,6 +75,8 @@ class RegisterView(APIView):
 @method_decorator(csrf_protect, name="dispatch")
 class LoginView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [VisitorThrottle]
+    throttle_scope = "login"
 
     def post(self, request):
         user = authenticate(request, username=request.data.get("username", ""),

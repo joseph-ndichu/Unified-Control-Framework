@@ -1,6 +1,9 @@
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.test import TestCase
+from unittest import mock
+
+from django.core.cache import cache
+from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from .models import EvidenceRequirement, FrameworkControl, Mapping, UnifiedControl
@@ -105,6 +108,7 @@ class ImportedDataTests(TestCase):
 
 class AccountTests(TestCase):
     def setUp(self):
+        cache.clear()
         self.client = APIClient(enforce_csrf_checks=True)
 
     def post(self, url, data):
@@ -138,3 +142,36 @@ class AccountTests(TestCase):
     def test_csrf_is_enforced(self):
         response = self.client.post("/api/auth/login/", {"username": "x", "password": "y"}, format="json")
         self.assertEqual(response.status_code, 403)
+
+    def test_login_attempts_are_limited(self):
+        codes = [self.post("/api/auth/login/", {"username": "x", "password": "wrong"}).status_code for _ in range(11)]
+        self.assertEqual(codes[:10], [400] * 10)
+        self.assertEqual(codes[10], 429)
+
+    def test_limits_follow_the_visitor_address(self):
+        for _ in range(10):
+            self.client.post("/api/auth/login/", {}, format="json", HTTP_X_REAL_IP="203.0.113.1")
+        token = self.client.get("/api/auth/session/").cookies["csrftoken"].value
+        other = self.client.post("/api/auth/login/", {"username": "x", "password": "y"}, format="json",
+                                 HTTP_X_CSRFTOKEN=token, HTTP_X_REAL_IP="203.0.113.2")
+        self.assertEqual(other.status_code, 400)
+
+    def test_sign_ups_are_limited(self):
+        for n in range(5):
+            self.post("/api/auth/logout/", {})
+            self.assertEqual(self.post("/api/auth/register/", {
+                "username": f"user{n}", "email": f"u{n}@example.test", "password": "Str0ng-pass-phrase"}).status_code, 201)
+        self.post("/api/auth/logout/", {})
+        self.assertEqual(self.post("/api/auth/register/", {
+            "username": "user9", "email": "u9@example.test", "password": "Str0ng-pass-phrase"}).status_code, 429)
+
+    @override_settings(UCF_TURNSTILE_SECRET="test-secret")
+    def test_turnstile_is_required_when_switched_on(self):
+        data = {"username": "bot", "email": "b@example.test", "password": "Str0ng-pass-phrase"}
+        with mock.patch("ucf.security.urllib.request.urlopen") as urlopen:
+            self.assertEqual(self.post("/api/auth/register/", data).status_code, 400)  # no token
+            urlopen.assert_not_called()
+            urlopen.return_value.__enter__.return_value.read.return_value = b'{"success": false}'
+            self.assertEqual(self.post("/api/auth/register/", {**data, "turnstile": "t"}).status_code, 400)
+            urlopen.return_value.__enter__.return_value.read.return_value = b'{"success": true}'
+            self.assertEqual(self.post("/api/auth/register/", {**data, "turnstile": "t"}).status_code, 201)

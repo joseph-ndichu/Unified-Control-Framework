@@ -48,6 +48,8 @@ if [[ ! -f "$ENV_FILE" ]]; then
 SELECT 'CREATE ROLE ucf LOGIN' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ucf') \gexec
 SELECT format('ALTER ROLE ucf LOGIN PASSWORD %L', :'pw') \gexec
 SELECT 'CREATE DATABASE ucf OWNER ucf' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'ucf') \gexec
+-- Only the ucf account may connect to this database.
+REVOKE CONNECT, TEMPORARY ON DATABASE ucf FROM PUBLIC;
 SQL
   cat > "$ENV_FILE" <<ENV
 UCF_DB_NAME=ucf
@@ -57,8 +59,11 @@ UCF_DB_HOST=127.0.0.1
 UCF_DB_PORT=5432
 UCF_DEBUG=0
 UCF_SECRET_KEY=$(openssl rand -hex 32)
-UCF_ALLOWED_HOSTS=$DOMAIN
+UCF_ALLOWED_HOSTS=$DOMAIN,localhost,127.0.0.1
 UCF_TRUSTED_ORIGINS=https://$DOMAIN
+# Cloudflare Turnstile (bot check on sign-up). Fill both in, then run update.sh.
+UCF_TURNSTILE_SECRET=
+VITE_TURNSTILE_SITE_KEY=
 ENV
 fi
 # The app may read its settings but not change them.
@@ -66,10 +71,12 @@ chown root:ucf "$ENV_FILE"
 chmod 640 "$ENV_FILE"
 
 step "Loading the data"
-as_ucf "cd '$APP/backend' && .venv/bin/python manage.py migrate --noinput && .venv/bin/python manage.py import_ucf && .venv/bin/python manage.py collectstatic --noinput -v 0"
+as_ucf "cd '$APP/backend' && .venv/bin/python manage.py migrate --noinput && .venv/bin/python manage.py createcachetable && .venv/bin/python manage.py import_ucf && .venv/bin/python manage.py collectstatic --noinput -v 0"
 
 step "Building the website (a minute or two)"
-as_ucf "cd '$APP/frontend' && npm ci --no-audit --no-fund && npm run build"
+SITE_KEY=$(sed -n 's/^VITE_TURNSTILE_SITE_KEY=//p' "$ENV_FILE")
+[[ "$SITE_KEY" =~ ^[A-Za-z0-9_-]*$ ]] || { echo "VITE_TURNSTILE_SITE_KEY has unexpected characters." >&2; exit 1; }
+as_ucf "cd '$APP/frontend' && npm ci --no-audit --no-fund && VITE_TURNSTILE_SITE_KEY='$SITE_KEY' npm run build"
 
 step "Starting the back end"
 install -m 0644 "$APP/deploy/ucf.service" /etc/systemd/system/ucf.service

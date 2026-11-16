@@ -92,7 +92,16 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],
     "DEFAULT_PERMISSION_CLASSES": ["ucf.permissions.ReadOnlyOrAdmin"],
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+    # Attempts per visitor (ucf/security.py). Shared by all workers via the cache below.
+    "DEFAULT_THROTTLE_RATES": {"login": "10/min", "register": "5/hour"},
 }
+
+# Kept in the database so every worker sees the same attempt counts.
+# Create the table once with: manage.py createcachetable
+CACHES = {"default": {"BACKEND": "django.core.cache.backends.db.DatabaseCache", "LOCATION": "ucf_cache"}}
+
+# Cloudflare Turnstile bot check on sign-up. Off until the secret is set.
+UCF_TURNSTILE_SECRET = os.environ.get("UCF_TURNSTILE_SECRET", "")
 
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
